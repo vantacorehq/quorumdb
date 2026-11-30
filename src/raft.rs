@@ -223,7 +223,7 @@ impl RaftNode {
         }
         let old = self.commit_index;
         let last = self.last_index();
-        let majority = (self.peers.len() + 1) / 2 + 1;
+        let majority = self.peers.len().div_ceil(2) + 1;
         let mut n = self.commit_index + 1;
         while n <= last {
             let term_ok = self.entry_at(n).map(|e| e.term) == Some(self.current_term);
