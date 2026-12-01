@@ -302,7 +302,6 @@ impl RaftNode {
                             conflict_index: Some(self.commit_index.saturating_add(1)),
                         };
                     }
-                    self.log.truncate((conflict - 1) as usize);
                     return AppendEntriesReply {
                         term: self.current_term,
                         success: false,
@@ -328,6 +327,12 @@ impl RaftNode {
                 if existing.term != entry.term {
                     self.log.truncate((index - 1) as usize);
                     self.log.push(entry);
+                } else if existing.command != entry.command {
+                    return AppendEntriesReply {
+                        term: self.current_term,
+                        success: false,
+                        conflict_index: Some(index),
+                    };
                 }
             } else {
                 self.log.push(entry);
@@ -431,6 +436,27 @@ mod tests {
         assert!(!reply.success);
         assert_eq!(follower.log.len(), 2);
         assert_eq!(follower.commit_index, 2);
+    }
+
+
+    #[test]
+    fn prev_log_mismatch_does_not_mutate_follower_log() {
+        let mut follower = RaftNode::new(2, vec![1], Duration::from_millis(150));
+        follower.log = vec![
+            LogEntry { term: 1, index: 1, command: b"one".to_vec() },
+            LogEntry { term: 2, index: 2, command: b"two".to_vec() },
+        ];
+        let reply = follower.handle_append_entries(AppendEntriesArgs {
+            term: 3,
+            leader_id: 1,
+            prev_log_index: 2,
+            prev_log_term: 99,
+            entries: Vec::new(),
+            leader_commit: 0,
+        });
+        assert!(!reply.success);
+        assert_eq!(follower.log.len(), 2);
+        assert_eq!(follower.log[1].command, b"two");
     }
 
     #[test]
