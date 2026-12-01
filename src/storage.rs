@@ -193,6 +193,31 @@ impl StateMachine {
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn torn_wal_tail_is_repaired_before_future_appends() {
+        let path = std::env::temp_dir().join(format!("quorumdb-torn-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut wal = Wal::open(&path).unwrap();
+            wal.append(&LogEntry { term: 1, index: 1, command: b"one".to_vec() }).unwrap();
+        }
+        {
+            let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+            file.write_all(&[0, 1, 2, 3, 4]).unwrap();
+            file.sync_all().unwrap();
+        }
+        assert_eq!(Wal::read_all(&path).unwrap().len(), 1);
+        {
+            let mut wal = Wal::open(&path).unwrap();
+            wal.append(&LogEntry { term: 1, index: 2, command: b"two".to_vec() }).unwrap();
+        }
+        let entries = Wal::read_all(&path).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1].command, b"two");
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn put_then_get() {
         let mut sm = StateMachine::default();
