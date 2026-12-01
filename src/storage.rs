@@ -143,7 +143,7 @@ impl Command {
                 let key = std::str::from_utf8(rest.get(4..key_end)?).ok()?.to_string();
                 let vlen = u32::from_le_bytes(rest[key_end..key_end + 4].try_into().ok()?) as usize;
                 let val_end = key_end.checked_add(4)?.checked_add(vlen)?;
-                if rest.len() < val_end {
+                if rest.len() != val_end {
                     return None;
                 }
                 let value = rest[key_end + 4..val_end].to_vec();
@@ -155,7 +155,7 @@ impl Command {
                 }
                 let klen = u32::from_le_bytes(rest[0..4].try_into().ok()?) as usize;
                 let key_end = 4usize.checked_add(klen)?;
-                if rest.len() < key_end {
+                if rest.len() != key_end {
                     return None;
                 }
                 let key = std::str::from_utf8(rest.get(4..key_end)?).ok()?.to_string();
