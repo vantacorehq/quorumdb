@@ -368,6 +368,71 @@ impl RaftNode {
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn stale_append_replies_cannot_rewind_leader_progress() {
+        let mut leader = RaftNode::new(1, vec![2], Duration::from_millis(150));
+        leader.role = Role::Leader;
+        leader.current_term = 4;
+        leader.next_index.insert(2, 10);
+        leader.match_index.insert(2, 9);
+
+        let stale = AppendEntriesArgs {
+            term: 4,
+            leader_id: 1,
+            prev_log_index: 2,
+            prev_log_term: 1,
+            entries: Vec::new(),
+            leader_commit: 0,
+        };
+        leader.on_append_reply(2, &stale, &AppendEntriesReply {
+            term: 4, success: true, conflict_index: None,
+        });
+        assert_eq!(leader.next_index.get(&2), Some(&10));
+        assert_eq!(leader.match_index.get(&2), Some(&9));
+
+        leader.on_append_reply(2, &stale, &AppendEntriesReply {
+            term: 4, success: false, conflict_index: Some(1),
+        });
+        assert_eq!(leader.next_index.get(&2), Some(&10));
+    }
+
+    #[test]
+    fn follower_rejects_non_contiguous_entries_without_mutating_log() {
+        let mut follower = RaftNode::new(2, vec![1], Duration::from_millis(150));
+        let reply = follower.handle_append_entries(AppendEntriesArgs {
+            term: 1,
+            leader_id: 1,
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: vec![LogEntry { term: 1, index: 7, command: b"bad".to_vec() }],
+            leader_commit: 0,
+        });
+        assert!(!reply.success);
+        assert!(follower.log.is_empty());
+    }
+
+    #[test]
+    fn append_entries_never_truncates_committed_prefix() {
+        let mut follower = RaftNode::new(2, vec![1], Duration::from_millis(150));
+        follower.log = vec![
+            LogEntry { term: 1, index: 1, command: b"one".to_vec() },
+            LogEntry { term: 1, index: 2, command: b"two".to_vec() },
+        ];
+        follower.commit_index = 2;
+        let reply = follower.handle_append_entries(AppendEntriesArgs {
+            term: 2,
+            leader_id: 1,
+            prev_log_index: 2,
+            prev_log_term: 2,
+            entries: Vec::new(),
+            leader_commit: 2,
+        });
+        assert!(!reply.success);
+        assert_eq!(follower.log.len(), 2);
+        assert_eq!(follower.commit_index, 2);
+    }
+
     #[test]
     fn grants_vote_when_log_is_current() {
         let mut node = RaftNode::new(1, vec![2, 3], Duration::from_millis(150));
