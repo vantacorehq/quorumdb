@@ -37,25 +37,37 @@ impl Wal {
     /// Stops at a truncated tail (does not return a partial entry).
     pub fn read_all(path: impl AsRef<Path>) -> io::Result<Vec<LogEntry>> {
         use std::io::Read;
-        let mut file = OpenOptions::new().read(true).open(path)?;
+        let mut file = OpenOptions::new().read(true).write(true).open(path)?;
         let mut buf = Vec::new();
         file.read_to_end(&mut buf)?;
-        Ok(decode_entries(&buf))
+        let (entries, valid_len) = decode_entries(&buf);
+        if valid_len < buf.len() {
+            file.set_len(valid_len as u64)?;
+            file.sync_all()?;
+        }
+        Ok(entries)
     }
 
     /// Truncate the file so only entries with `index <= up_to` remain.
     pub fn truncate_from(path: impl AsRef<Path>, up_to: u64) -> io::Result<()> {
         let entries = Self::read_all(&path)?;
         let kept: Vec<_> = entries.into_iter().filter(|e| e.index <= up_to).collect();
-        let mut file = OpenOptions::new()
-            .write(true)
-            .truncate(true)
-            .create(true)
-            .open(path)?;
-        for e in &kept {
-            file.write_all(&encode_entry(e))?;
+        let target = path.as_ref();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| io::Error::other(error.to_string()))?
+            .as_nanos();
+        let temporary = target.with_extension(format!("wal-tmp-{}-{nonce}", std::process::id()));
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        for entry in &kept {
+            file.write_all(&encode_entry(entry))?;
         }
         file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, target)?;
+        let parent = target.parent().filter(|directory| !directory.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        File::open(parent)?.sync_all()?;
         Ok(())
     }
 }
@@ -69,22 +81,23 @@ fn encode_entry(entry: &LogEntry) -> Vec<u8> {
     buf
 }
 
-fn decode_entries(buf: &[u8]) -> Vec<LogEntry> {
+fn decode_entries(buf: &[u8]) -> (Vec<LogEntry>, usize) {
     let mut out = Vec::new();
     let mut i = 0usize;
-    while i + 20 <= buf.len() {
+    while i.checked_add(20).is_some_and(|end| end <= buf.len()) {
         let term = u64::from_be_bytes(buf[i..i + 8].try_into().unwrap());
         let index = u64::from_be_bytes(buf[i + 8..i + 16].try_into().unwrap());
         let len = u32::from_be_bytes(buf[i + 16..i + 20].try_into().unwrap()) as usize;
         i += 20;
-        if i + len > buf.len() {
+        let Some(end) = i.checked_add(len) else { break };
+        if end > buf.len() {
             break;
         }
-        let command = buf[i..i + len].to_vec();
-        i += len;
+        let command = buf[i..end].to_vec();
+        i = end;
         out.push(LogEntry { term, index, command });
     }
-    out
+    (out, i)
 }
 
 #[derive(Debug, Clone)]
