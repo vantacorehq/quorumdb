@@ -198,20 +198,20 @@ impl RaftNode {
                 .map(|e| e.index)
                 .unwrap_or(args.prev_log_index);
             let known = self.match_index.get(&peer).copied().unwrap_or(0);
-            if last > known {
+            if last >= known {
                 self.match_index.insert(peer, last);
+                let current_next = self.next_index.get(&peer).copied().unwrap_or(1);
+                self.next_index.insert(peer, current_next.max(last.saturating_add(1)));
             }
-            self.next_index.insert(peer, last.saturating_add(1));
         } else {
-            let fallback = self
-                .next_index
-                .get(&peer)
-                .copied()
-                .unwrap_or(1)
-                .saturating_sub(1)
-                .max(1);
-            let next = reply.conflict_index.unwrap_or(fallback).max(1);
-            self.next_index.insert(peer, next);
+            let current_next = self.next_index.get(&peer).copied().unwrap_or(1).max(1);
+            let sent_next = args.prev_log_index.saturating_add(1);
+            if sent_next < current_next {
+                return; // stale failure from an older in-flight append request
+            }
+            let fallback = current_next.saturating_sub(1).max(1);
+            let suggested = reply.conflict_index.unwrap_or(fallback).max(1);
+            self.next_index.insert(peer, suggested.min(fallback));
         }
     }
 
@@ -295,6 +295,13 @@ impl RaftNode {
                 }
                 Some(existing) if existing.term != args.prev_log_term => {
                     let conflict = args.prev_log_index;
+                    if conflict <= self.commit_index {
+                        return AppendEntriesReply {
+                            term: self.current_term,
+                            success: false,
+                            conflict_index: Some(self.commit_index.saturating_add(1)),
+                        };
+                    }
                     self.log.truncate((conflict - 1) as usize);
                     return AppendEntriesReply {
                         term: self.current_term,
@@ -307,6 +314,14 @@ impl RaftNode {
         }
 
         let mut index = args.prev_log_index;
+        for (offset, entry) in args.entries.iter().enumerate() {
+            let Some(expected_index) = args.prev_log_index.checked_add(offset as u64 + 1) else {
+                return AppendEntriesReply { term: self.current_term, success: false, conflict_index: None };
+            };
+            if entry.index != expected_index || entry.term > args.term {
+                return AppendEntriesReply { term: self.current_term, success: false, conflict_index: Some(expected_index) };
+            }
+        }
         for entry in args.entries {
             index += 1;
             if let Some(existing) = self.entry_at(index) {
