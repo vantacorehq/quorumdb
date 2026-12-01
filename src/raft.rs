@@ -320,6 +320,16 @@ impl RaftNode {
             if entry.index != expected_index || entry.term > args.term {
                 return AppendEntriesReply { term: self.current_term, success: false, conflict_index: Some(expected_index) };
             }
+            if let Some(existing) = self.entry_at(expected_index) {
+                let conflicts = existing.term != entry.term || existing.command != entry.command;
+                if conflicts && expected_index <= self.commit_index {
+                    return AppendEntriesReply {
+                        term: self.current_term,
+                        success: false,
+                        conflict_index: Some(self.commit_index.saturating_add(1)),
+                    };
+                }
+            }
         }
         for entry in args.entries {
             index += 1;
@@ -457,6 +467,25 @@ mod tests {
         assert!(!reply.success);
         assert_eq!(follower.log.len(), 2);
         assert_eq!(follower.log[1].command, b"two");
+    }
+
+
+    #[test]
+    fn append_entries_cannot_overwrite_committed_entries() {
+        let mut follower = RaftNode::new(2, vec![1], Duration::from_millis(150));
+        follower.log = vec![LogEntry { term: 1, index: 1, command: b"committed".to_vec() }];
+        follower.commit_index = 1;
+        let reply = follower.handle_append_entries(AppendEntriesArgs {
+            term: 2,
+            leader_id: 1,
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: vec![LogEntry { term: 2, index: 1, command: b"replacement".to_vec() }],
+            leader_commit: 1,
+        });
+        assert!(!reply.success);
+        assert_eq!(follower.log[0].command, b"committed");
+        assert_eq!(follower.commit_index, 1);
     }
 
     #[test]
