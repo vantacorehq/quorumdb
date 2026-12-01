@@ -4,14 +4,14 @@
 
 In-process **3-node Raft** key-value store. Pure Rust. Zero external dependencies.
 
-Leader election, log replication, majority commit, and an optional durable WAL with full replay.
+An educational, in-process Raft protocol model with leader election, log replication, and majority commit. The standalone WAL helper is not wired into `Cluster` or `RaftNode` persistence.
 
 ## What it is
 
 - Fixed 3-node cluster running inside one process
 - Raft: RequestVote + AppendEntries, term safety, log matching
 - In-memory state machine (`Put` / `Delete`)
-- Optional on-disk WAL: append + `read_all` + `truncate_from`
+- Standalone on-disk WAL helper: append, torn-tail repair, replay, and atomic truncation (not integrated with consensus state)
 - No TCP — the network is replaced by direct method calls
 
 ## Quick start
@@ -26,7 +26,10 @@ assert_eq!(cluster.get(2, "alpha").unwrap(), b"one");
 assert_eq!(cluster.leader_id(), Some(1));
 ```
 
-## WAL
+## WAL helper
+
+This utility is independently usable; it does **not** make the in-memory cluster crash-recoverable. The current cluster has no persistent term/vote/log storage and is not a production distributed database.
+
 
 ```rust
 use quorumdb::storage::Wal;
