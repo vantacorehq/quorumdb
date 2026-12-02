@@ -621,3 +621,68 @@ mod tests {
         assert!(!reply.vote_granted);
     }
 }
+
+
+#[cfg(test)]
+mod membership_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn rejects_duplicate_or_self_membership() {
+        assert!(std::panic::catch_unwind(|| RaftNode::new(1, vec![1], Duration::from_millis(150))).is_err());
+        assert!(std::panic::catch_unwind(|| RaftNode::new(1, vec![2, 2], Duration::from_millis(150))).is_err());
+    }
+
+    #[test]
+    fn outsider_vote_request_cannot_change_term_or_vote() {
+        let mut node = RaftNode::new(2, vec![1], Duration::from_millis(150));
+        let reply = node.handle_request_vote(RequestVoteArgs {
+            term: 99,
+            candidate_id: 77,
+            last_log_index: 0,
+            last_log_term: 0,
+        });
+        assert!(!reply.vote_granted);
+        assert_eq!(node.current_term, 0);
+        assert_eq!(node.voted_for, None);
+    }
+
+    #[test]
+    fn outsider_append_entries_cannot_change_term_or_log() {
+        let mut node = RaftNode::new(2, vec![1], Duration::from_millis(150));
+        let reply = node.handle_append_entries(AppendEntriesArgs {
+            term: 99,
+            leader_id: 77,
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: vec![LogEntry { term: 99, index: 1, command: b"untrusted".to_vec() }],
+            leader_commit: 1,
+        });
+        assert!(!reply.success);
+        assert_eq!(node.current_term, 0);
+        assert_eq!(node.last_index(), 0);
+    }
+
+    #[test]
+    fn append_replies_from_non_peers_are_ignored() {
+        let mut node = RaftNode::new(1, vec![2], Duration::from_millis(150));
+        node.role = Role::Leader;
+        node.current_term = 3;
+        let args = AppendEntriesArgs {
+            term: 100,
+            leader_id: 1,
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: Vec::new(),
+            leader_commit: 0,
+        };
+        node.on_append_reply(77, &args, &AppendEntriesReply {
+            term: 100,
+            success: true,
+            conflict_index: None,
+        });
+        assert_eq!(node.current_term, 3);
+        assert_eq!(node.role, Role::Leader);
+    }
+}
