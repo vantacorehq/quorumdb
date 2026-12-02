@@ -334,15 +334,12 @@ impl RaftNode {
         for entry in args.entries {
             index += 1;
             if let Some(existing) = self.entry_at(index) {
-                if existing.term != entry.term {
+                if existing.term != entry.term || existing.command != entry.command {
+                    // Any conflict beyond the committed prefix is replaceable.
+                    // The validation pass above has already rejected conflicts
+                    // that would overwrite committed entries.
                     self.log.truncate((index - 1) as usize);
                     self.log.push(entry);
-                } else if existing.command != entry.command {
-                    return AppendEntriesReply {
-                        term: self.current_term,
-                        success: false,
-                        conflict_index: Some(index),
-                    };
                 }
             } else {
                 self.log.push(entry);
@@ -486,6 +483,31 @@ mod tests {
         assert!(!reply.success);
         assert_eq!(follower.log[0].command, b"committed");
         assert_eq!(follower.commit_index, 1);
+    }
+
+    #[test]
+    fn replaces_same_term_conflict_only_in_uncommitted_suffix() {
+        let mut follower = RaftNode::new(2, vec![1], Duration::from_millis(150));
+        follower.current_term = 2;
+        follower.log = vec![
+            LogEntry { term: 2, index: 1, command: b"old".to_vec() },
+            LogEntry { term: 2, index: 2, command: b"tail".to_vec() },
+        ];
+
+        let reply = follower.handle_append_entries(AppendEntriesArgs {
+            term: 2,
+            leader_id: 1,
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: vec![
+                LogEntry { term: 2, index: 1, command: b"new".to_vec() },
+            ],
+            leader_commit: 0,
+        });
+
+        assert!(reply.success);
+        assert_eq!(follower.log.len(), 1);
+        assert_eq!(follower.log[0].command, b"new");
     }
 
     #[test]
