@@ -331,6 +331,11 @@ impl RaftNode {
                 }
             }
         }
+        let replicated_through = args
+            .entries
+            .last()
+            .map(|entry| entry.index)
+            .unwrap_or(args.prev_log_index);
         for entry in args.entries {
             index += 1;
             if let Some(existing) = self.entry_at(index) {
@@ -349,11 +354,6 @@ impl RaftNode {
         // A heartbeat only proves the prefix through prev_log_index. When
         // entries are present, the final entry extends that proven prefix.
         // Never commit an unrelated local suffix beyond the matched prefix.
-        let replicated_through = args
-            .entries
-            .last()
-            .map(|entry| entry.index)
-            .unwrap_or(args.prev_log_index);
         if args.leader_commit > self.commit_index {
             self.commit_index = args.leader_commit.min(replicated_through);
         }
