@@ -36,18 +36,21 @@ against a mutable node:
 
 ```rust
 use std::collections::HashMap;
-use quorumdb::network::{RpcRequest, TcpTransport, Transport};
+use quorumdb::network::{RpcRequest, TcpTransport, Transport, TransportError};
 use quorumdb::raft::RequestVoteArgs;
 
-let transport = TcpTransport::new(HashMap::from([
-    (2, "127.0.0.1:7002".to_owned()),
-]));
-let reply = transport.send(2, RpcRequest::RequestVote(RequestVoteArgs {
-    term: 1,
-    candidate_id: 1,
-    last_log_index: 0,
-    last_log_term: 0,
-}))?;
+fn send_vote() -> Result<(), TransportError> {
+    let transport = TcpTransport::new(HashMap::from([
+        (2, "127.0.0.1:7002".to_owned()),
+    ]));
+    let _reply = transport.send(2, RpcRequest::RequestVote(RequestVoteArgs {
+        term: 1,
+        candidate_id: 1,
+        last_log_index: 0,
+        last_log_term: 0,
+    }))?;
+    Ok(())
+}
 ```
 
 On the receiving node, bind a `TcpListener` and call
