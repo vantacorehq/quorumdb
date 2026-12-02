@@ -45,6 +45,18 @@ pub enum TransportError {
     Protocol,
 }
 
+impl std::fmt::Display for TransportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Timeout => "Raft RPC timed out",
+            Self::Unreachable => "Raft peer is unreachable",
+            Self::Protocol => "invalid or unsupported Raft RPC frame",
+        })
+    }
+}
+
+impl std::error::Error for TransportError {}
+
 pub struct TcpTransport {
     /// Numeric socket addresses, for example 127.0.0.1:7001.
     pub peer_addrs: HashMap<NodeId, String>,
@@ -202,14 +214,21 @@ fn encode_request(request: &RpcRequest) -> Result<Vec<u8>, TransportError> {
             for entry in &args.entries {
                 put_u64(&mut out, entry.term);
                 put_u64(&mut out, entry.index);
-                put_u32(
-                    &mut out,
-                    u32::try_from(entry.command.len()).map_err(|_| TransportError::Protocol)?,
-                );
+                let command_len = u32::try_from(entry.command.len())
+                    .map_err(|_| TransportError::Protocol)?;
+                let additional = 20usize
+                    .checked_add(entry.command.len())
+                    .ok_or(TransportError::Protocol)?;
+                let next_len = out
+                    .len()
+                    .checked_add(additional)
+                    .filter(|length| *length <= MAX_FRAME)
+                    .ok_or(TransportError::Protocol)?;
+                out.try_reserve(additional)
+                    .map_err(|_| TransportError::Protocol)?;
+                put_u32(&mut out, command_len);
                 out.extend_from_slice(&entry.command);
-                if out.len() > MAX_FRAME {
-                    return Err(TransportError::Protocol);
-                }
+                debug_assert_eq!(out.len(), next_len);
             }
             out
         }
@@ -253,7 +272,12 @@ fn decode_request(input: &[u8]) -> Result<RpcRequest, TransportError> {
                 if command_len > MAX_FRAME {
                     return Err(TransportError::Protocol);
                 }
-                let command = take(input, &mut offset, command_len)?.to_vec();
+                let command_bytes = take(input, &mut offset, command_len)?;
+                let mut command = Vec::new();
+                command
+                    .try_reserve_exact(command_len)
+                    .map_err(|_| TransportError::Protocol)?;
+                command.extend_from_slice(command_bytes);
                 entries.push(LogEntry {
                     term: entry_term,
                     index,
