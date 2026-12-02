@@ -212,7 +212,7 @@ fn encode_request(request: &RpcRequest) -> Result<Vec<u8>, TransportError> {
                 put_u64(&mut out, entry.index);
                 let command_len = u32::try_from(entry.command.len())
                     .map_err(|_| TransportError::Protocol)?;
-                let additional = 20usize
+                let additional = 4usize
                     .checked_add(entry.command.len())
                     .ok_or(TransportError::Protocol)?;
                 let next_len = out
