@@ -114,10 +114,6 @@ fn map_io_error(error: io::Error) -> TransportError {
     }
 }
 
-fn protocol_error() -> TransportError {
-    TransportError::Protocol
-}
-
 fn write_frame(stream: &mut TcpStream, payload: &[u8]) -> Result<(), TransportError> {
     if payload.is_empty() || payload.len() > MAX_FRAME {
         return Err(TransportError::Protocol);
