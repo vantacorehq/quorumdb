@@ -175,15 +175,8 @@ fn header(tag: u8) -> Vec<u8> {
     out
 }
 
-fn check_header(input: &[u8], expected_tag: u8) -> Result<usize, TransportError> {
-    if input.len() < 5 || &input[..4] != MAGIC || input[4] != expected_tag {
-        return Err(TransportError::Protocol);
-    }
-    Ok(5)
-}
-
 fn encode_request(request: &RpcRequest) -> Result<Vec<u8>, TransportError> {
-    let mut out = match request {
+    let out = match request {
         RpcRequest::RequestVote(args) => {
             let mut out = header(1);
             put_u64(&mut out, args.term);
@@ -444,7 +437,7 @@ mod tests {
 
     #[test]
     fn malformed_frames_are_rejected() {
-        assert_eq!(decode_request(b"bad!!"), Err(TransportError::Protocol));
-        assert_eq!(decode_reply(b"bad!!"), Err(TransportError::Protocol));
+        assert!(matches!(decode_request(b"bad!!"), Err(TransportError::Protocol)));
+        assert!(matches!(decode_reply(b"bad!!"), Err(TransportError::Protocol)));
     }
 }
