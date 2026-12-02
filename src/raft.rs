@@ -80,6 +80,10 @@ pub struct AppendEntriesReply {
 
 impl RaftNode {
     pub fn new(id: NodeId, peers: Vec<NodeId>, election_timeout: Duration) -> Self {
+        assert!(!peers.contains(&id), "peer list must not contain this node");
+        for (index, peer) in peers.iter().enumerate() {
+            assert!(!peers[..index].contains(peer), "peer list must not contain duplicates");
+        }
         Self {
             id,
             peers,
@@ -184,6 +188,9 @@ impl RaftNode {
         args: &AppendEntriesArgs,
         reply: &AppendEntriesReply,
     ) {
+        if !self.peers.contains(&peer) {
+            return;
+        }
         if reply.term > self.current_term {
             self.step_down(reply.term);
             return;
@@ -244,6 +251,12 @@ impl RaftNode {
     }
 
     pub fn handle_request_vote(&mut self, args: RequestVoteArgs) -> RequestVoteReply {
+        if args.candidate_id != self.id && !self.peers.contains(&args.candidate_id) {
+            return RequestVoteReply {
+                term: self.current_term,
+                vote_granted: false,
+            };
+        }
         if args.term < self.current_term {
             return RequestVoteReply {
                 term: self.current_term,
@@ -273,6 +286,13 @@ impl RaftNode {
     }
 
     pub fn handle_append_entries(&mut self, args: AppendEntriesArgs) -> AppendEntriesReply {
+        if args.leader_id != self.id && !self.peers.contains(&args.leader_id) {
+            return AppendEntriesReply {
+                term: self.current_term,
+                success: false,
+                conflict_index: None,
+            };
+        }
         if args.term < self.current_term {
             return AppendEntriesReply {
                 term: self.current_term,
