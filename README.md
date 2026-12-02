@@ -12,7 +12,10 @@ An educational, in-process Raft protocol model with leader election, log replica
 - Raft: RequestVote + AppendEntries, term safety, log matching
 - In-memory state machine (`Put` / `Delete`)
 - Standalone on-disk WAL helper: append, torn-tail repair, replay, and atomic truncation (not integrated with consensus state)
-- No TCP — the network is replaced by direct method calls
+- Deterministic in-process cluster driver for protocol tests
+- Real TCP RPC transport with versioned, length-prefixed RequestVote and AppendEntries frames
+- Bounded frame and entry counts, read/write timeouts, malformed-frame rejection
+- The TCP transport is an embeddable RPC layer; the demo Cluster does not yet run a full multi-process event loop
 
 ## Quick start
 
@@ -25,6 +28,37 @@ cluster.put(1, "alpha", b"one").unwrap();
 assert_eq!(cluster.get(2, "alpha").unwrap(), b"one");
 assert_eq!(cluster.leader_id(), Some(1));
 ```
+
+## TCP transport
+
+The transport layer can send Raft RPCs to a peer and serve one incoming request
+against a mutable node:
+
+```rust
+use std::collections::HashMap;
+use quorumdb::network::{RpcRequest, TcpTransport, Transport};
+use quorumdb::raft::RequestVoteArgs;
+
+let transport = TcpTransport::new(HashMap::from([
+    (2, "127.0.0.1:7002".to_owned()),
+]));
+let reply = transport.send(2, RpcRequest::RequestVote(RequestVoteArgs {
+    term: 1,
+    candidate_id: 1,
+    last_log_index: 0,
+    last_log_term: 0,
+}))?;
+```
+
+On the receiving node, bind a `TcpListener` and call
+`TcpTransport::serve_once(&listener, &mut raft_node)` from its event loop.
+The wire protocol has a 16 MiB frame ceiling and a three-second socket timeout.
+It is unauthenticated plaintext TCP: use only on a trusted private network or
+place it behind an authenticated encrypted transport.
+
+The current demo cluster remains an in-process protocol harness. TCP RPC is
+implemented, but durable Raft term/vote/log persistence and a production
+multi-process scheduler are not yet integrated.
 
 ## WAL helper
 
