@@ -346,9 +346,16 @@ impl RaftNode {
             }
         }
 
+        // A heartbeat only proves the prefix through prev_log_index. When
+        // entries are present, the final entry extends that proven prefix.
+        // Never commit an unrelated local suffix beyond the matched prefix.
+        let replicated_through = args
+            .entries
+            .last()
+            .map(|entry| entry.index)
+            .unwrap_or(args.prev_log_index);
         if args.leader_commit > self.commit_index {
-            let last = self.last_index();
-            self.commit_index = args.leader_commit.min(last);
+            self.commit_index = args.leader_commit.min(replicated_through);
         }
 
         AppendEntriesReply {
@@ -407,6 +414,29 @@ mod tests {
             term: 4, success: false, conflict_index: Some(1),
         });
         assert_eq!(leader.next_index.get(&2), Some(&10));
+    }
+
+    #[test]
+    fn heartbeat_does_not_commit_an_unmatched_local_suffix() {
+        let mut follower = RaftNode::new(2, vec![1], Duration::from_millis(150));
+        follower.current_term = 2;
+        follower.log = vec![
+            LogEntry { term: 1, index: 1, command: b"stale-one".to_vec() },
+            LogEntry { term: 1, index: 2, command: b"stale-two".to_vec() },
+        ];
+
+        let reply = follower.handle_append_entries(AppendEntriesArgs {
+            term: 2,
+            leader_id: 1,
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: Vec::new(),
+            leader_commit: 2,
+        });
+
+        assert!(reply.success);
+        assert_eq!(follower.commit_index, 0);
+        assert_eq!(follower.last_index(), 2);
     }
 
     #[test]
