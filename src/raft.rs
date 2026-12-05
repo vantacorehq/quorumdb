@@ -304,6 +304,15 @@ impl RaftNode {
         self.step_down(args.term);
         self.reset_election_deadline();
 
+        // Index zero is the virtual log entry and always has term zero.
+        if args.prev_log_index == 0 && args.prev_log_term != 0 {
+            return AppendEntriesReply {
+                term: self.current_term,
+                success: false,
+                conflict_index: Some(1),
+            };
+        }
+
         if args.prev_log_index > 0 {
             match self.entry_at(args.prev_log_index) {
                 None => {
@@ -333,13 +342,20 @@ impl RaftNode {
         }
 
         let mut index = args.prev_log_index;
+        let mut previous_term = args.prev_log_term;
         for (offset, entry) in args.entries.iter().enumerate() {
             let Some(expected_index) = args.prev_log_index.checked_add(offset as u64 + 1) else {
                 return AppendEntriesReply { term: self.current_term, success: false, conflict_index: None };
             };
-            if entry.index != expected_index || entry.term > args.term {
+            // Raft log terms are positive and non-decreasing with log index.
+            if entry.index != expected_index
+                || entry.term == 0
+                || entry.term < previous_term
+                || entry.term > args.term
+            {
                 return AppendEntriesReply { term: self.current_term, success: false, conflict_index: Some(expected_index) };
             }
+            previous_term = entry.term;
             if let Some(existing) = self.entry_at(expected_index) {
                 // Raft's log-matching property requires equal (index, term)
                 // entries to have identical commands. A same-term mismatch
@@ -684,5 +700,52 @@ mod membership_tests {
         });
         assert_eq!(node.current_term, 3);
         assert_eq!(node.role, Role::Leader);
+    }
+    
+    #[test]
+    fn append_entries_rejects_invalid_log_term_sequences_without_mutation() {
+        let mut follower = RaftNode::new(2, vec![1], Duration::from_millis(150));
+        let original = vec![
+            LogEntry { term: 1, index: 1, command: b"existing".to_vec() },
+        ];
+        follower.log = original.clone();
+        follower.current_term = 3;
+
+        let bad_prefix = follower.handle_append_entries(AppendEntriesArgs {
+            term: 3,
+            leader_id: 1,
+            prev_log_index: 0,
+            prev_log_term: 1,
+            entries: Vec::new(),
+            leader_commit: 0,
+        });
+        assert!(!bad_prefix.success);
+        assert_eq!(follower.log.len(), original.len());
+
+        let descending = follower.handle_append_entries(AppendEntriesArgs {
+            term: 3,
+            leader_id: 1,
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: vec![
+                LogEntry { term: 2, index: 1, command: b"new-one".to_vec() },
+                LogEntry { term: 1, index: 2, command: b"new-two".to_vec() },
+            ],
+            leader_commit: 0,
+        });
+        assert!(!descending.success);
+        assert_eq!(follower.log.len(), original.len());
+        assert_eq!(follower.log[0].command, b"existing");
+
+        let zero_term = follower.handle_append_entries(AppendEntriesArgs {
+            term: 3,
+            leader_id: 1,
+            prev_log_index: 0,
+            prev_log_term: 0,
+            entries: vec![LogEntry { term: 0, index: 1, command: b"zero".to_vec() }],
+            leader_commit: 0,
+        });
+        assert!(!zero_term.success);
+        assert_eq!(follower.log[0].command, b"existing");
     }
 }
